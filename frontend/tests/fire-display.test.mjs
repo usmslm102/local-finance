@@ -4,7 +4,7 @@ import {test} from 'node:test'
 import ts from 'typescript'
 const source = await readFile(new URL('../src/lib/fire-display.ts', import.meta.url), 'utf8')
 const {outputText} = ts.transpileModule(source, {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}})
-const {fireNeedsFX,fireInputNeeds,fireStartingValues,fireAssetBreakdown,fireTargetProgress} = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`)
+const {fireNeedsFX,fireInputNeeds,fireStartingValues,fireAssetBreakdown,fireTargetProgress,parseFireNumber,fireDraftNeeds} = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`)
 const asset = (overrides={}) => ({kind:'MARKET',name:'Fixture',currency:'INR',balance:100000,monthly:0,monthly_increase:0,return_percent:5,access_age:0,accessible_percent:100,...overrides})
 const scenario = (overrides={}) => ({age:30,monthly_expense:40000,retirement_expense:60000,usd_inr:0,rsu_unvested_usd:0,rsu_annual_usd:0,invest_surplus:false,assets:[asset()],...overrides})
 
@@ -34,4 +34,16 @@ test('progress caps only the meter and retains the true above-target percentage'
  assert.deepEqual(fireTargetProgress(2000000,1000000),{meter:100,label:'200%'})
  assert.deepEqual(fireTargetProgress(500000,1000000),{meter:50,label:'50%'})
  assert.deepEqual(fireTargetProgress(0,0),{meter:0,label:'Unavailable'})
+})
+
+test('numeric drafts accept decimal and zero values but never coerce invalid text into a calculation',()=>{
+ for(const [text,value] of [['',0],['0',0],['0.0',0],['6.',6],['6.25',6.25],['.5',0.5],['-2.5',-2.5],[' 80000 ',80000]]) assert.equal(parseFireNumber(text),value)
+ for(const text of ['-','.', 'abc','Infinity','1,000','0x10','1e309']) assert.equal(parseFireNumber(text),null)
+})
+
+test('invalid drafts identify the field and section even when its editor is collapsed',()=>{
+ for(const [draft,field] of [[scenario({inflation_percent:NaN}),'Indian inflation'],[scenario({rsu_unvested_usd:NaN}),'Existing unvested RSUs (Employer & USD)'],[scenario({assets:[asset({balance:NaN})]}),'balance for Fixture (Investments)']]) {
+  assert.ok(fireDraftNeeds(draft).some(issue=>issue.includes(field)))
+ }
+ assert.deepEqual(fireDraftNeeds(scenario()),[])
 })

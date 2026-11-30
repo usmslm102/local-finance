@@ -6,6 +6,19 @@ authenticated `GET /api/planning/fire/baseline` and read-only
 `POST /api/planning/fire/project` operations. No remote market or currency feed
 is used, and the scenario is not saved in the database.
 
+Use **Edit inputs** to work through lifestyle, investments and employer benefits.
+Typing changes a draft without recalculating or moving the editor. The sticky
+**Update plan** action calculates the draft and opens **Your plan** only after
+success. Until then, charts and yearly figures use the last applied inputs;
+unapplied changes are labelled. **Undo edits** restores that plan's inputs.
+Rejected calculations keep the previous plan available.
+
+**Remember applied plan in this browser** saves only applied inputs. Unapplied
+edits are discarded on reload or navigation; existing saved scenarios still load.
+Decimal and zero values stay editable, and invalid numbers identify the field
+or investment bucket that needs correction. Updating a scenario is a read-only
+calculation and does not refresh unrelated ledger reports.
+
 The read-only MCP tools `get_fire_baseline` and `calculate_fire` expose that same
 engine. The calculator's schema derives from the shared scenario type; every
 assumption is explicit, including zero benefits. Projection points are paginated
@@ -106,7 +119,7 @@ Final repository verification passed with `CGO_ENABLED=0 go test ./...`,
 `go vet ./...`, frontend production build and lint. The frontend suite has 75
 tests: 73 passed, zero failed and two existing environment-dependent setup skips.
 The portable application ran on port 8089 with a separate fictional ledger.
-Browser checks verified source prefills, automatic scenario/chart updates,
+Browser checks verified source prefills, applied scenario/chart updates,
 PF/NPS/ESPP/RSU inputs, persistence across reload and tab navigation, and discreet
 mode hiding amounts and charts. Production data was not accessed or edited.
 
