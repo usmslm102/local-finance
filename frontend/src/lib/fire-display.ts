@@ -16,6 +16,36 @@ export function fireInputNeeds(s: FireScenario) {
   return needs
 }
 
+export function parseFireNumber(text: string): number | null {
+  const trimmed = text.trim()
+  if (!trimmed) return 0
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(trimmed)) return null
+  const value = Number(trimmed)
+  return Number.isFinite(value) ? value : null
+}
+
+export function fireDraftNeeds(s: FireScenario) {
+  const needs = fireInputNeeds(s)
+  const names: Record<string, string> = {
+    age: 'Current age', horizon: 'Plan through age', monthly_expense: 'Current monthly living spend',
+    retirement_expense: 'Retirement monthly spend', expense_change_years: 'Years until lifestyle cost changes',
+    inflation_percent: 'Indian inflation', withdrawal_percent: 'Initial withdrawal target',
+    monthly_income: 'Net monthly salary received', income_growth_percent: 'Annual salary growth',
+    contribution_growth_percent: 'Annual contribution step-up', usd_inr: 'INR per USD',
+    fx_growth_percent: 'Annual INR depreciation (Employer & USD)', rsu_unvested_usd: 'Existing unvested RSUs (Employer & USD)',
+    rsu_annual_usd: 'New annual RSU grant (Employer & USD)', rsu_vest_years: 'RSU vesting period (Employer & USD)',
+    rsu_grant_growth_percent: 'Annual new-grant growth (Employer & USD)', rsu_net_percent: 'RSU value retained after taxes (Employer & USD)',
+  }
+  for (const [key, value] of Object.entries(s)) {
+    if (typeof value === 'number' && !Number.isFinite(value)) needs.push('a valid number for ' + (names[key] ?? key))
+  }
+  const assetNames: Record<string, string> = {balance: 'balance', monthly: 'monthly contribution', monthly_increase: 'monthly increase', return_percent: 'expected net return', access_age: 'planning access age', accessible_percent: 'accessible portion'}
+  for (const asset of s.assets) for (const [key, value] of Object.entries(asset)) {
+    if (typeof value === 'number' && !Number.isFinite(value)) needs.push(`a valid ${assetNames[key] ?? key} for ${asset.name} (Investments)`)
+  }
+  return needs
+}
+
 export function fireStartingValues(s: FireScenario) {
   if (fireNeedsFX(s) && !(s.usd_inr > 0)) return null
   let total = 0, accessible = 0
