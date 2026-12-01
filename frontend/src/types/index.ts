@@ -279,6 +279,7 @@ export interface AnalyticsOverview {
 export interface TransactionListResponse {
   items: Transaction[]
   total: number
+  totals?: { debits: number; credits: number }
   page: number
   page_size: number
   total_pages: number

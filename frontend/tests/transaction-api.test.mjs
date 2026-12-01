@@ -52,6 +52,16 @@ test('transaction requests and complete calendar datasets', async (t) => {
     assert.equal(result.total, 125)
   })
 
+  await t.test('sends each selected category in the same paginated request', async () => {
+    fetch.mock.mockImplementation(async (url) => {
+      const params = new URL(url, 'http://localhost').searchParams
+      assert.deepEqual(params.getAll('category_ids'), ['cat_food', 'cat_bills'])
+      assert.equal(params.get('page'), '2')
+      return Response.json({ items: [], total: 0, total_pages: 0, page_size: 50 })
+    })
+    await fetchTransactions({ category_ids: ['cat_food', 'cat_bills'], page: 2 })
+  })
+
   await t.test('requests spending evidence with calendar dates and uncategorized scope', async () => {
     fetch.mock.mockImplementation(async (url) => {
       const params = new URL(url, 'http://localhost').searchParams
