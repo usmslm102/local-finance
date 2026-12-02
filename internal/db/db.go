@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"embed"
 	"encoding/csv"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -337,6 +338,7 @@ type TransactionFilter struct {
 	ID                string
 	AccountID         string
 	CategoryID        string
+	CategoryIDs       []string
 	TxType            string
 	Search            string
 	StartDate         string
@@ -348,7 +350,22 @@ type TransactionFilter struct {
 	Offset            int
 }
 
+type TransactionTotals struct {
+	Debits  float64 `json:"debits"`
+	Credits float64 `json:"credits"`
+}
+
 func (d *DB) ListTransactions(f TransactionFilter) ([]models.Transaction, int, error) {
+	return d.listTransactions(f, nil)
+}
+
+func (d *DB) ListTransactionsWithTotals(f TransactionFilter) ([]models.Transaction, int, TransactionTotals, error) {
+	var totals TransactionTotals
+	items, count, err := d.listTransactions(f, &totals)
+	return items, count, totals, err
+}
+
+func (d *DB) listTransactions(f TransactionFilter, totals *TransactionTotals) ([]models.Transaction, int, error) {
 	where := []string{"1=1"}
 	args := []interface{}{}
 
@@ -373,6 +390,13 @@ func (d *DB) ListTransactions(f TransactionFilter) ([]models.Transaction, int, e
 	} else if f.CategoryID != "" {
 		where = append(where, "t.category_id = ?")
 		args = append(args, f.CategoryID)
+	} else if len(f.CategoryIDs) > 0 {
+		categoryIDs, err := json.Marshal(f.CategoryIDs)
+		if err != nil {
+			return nil, 0, err
+		}
+		where = append(where, "t.category_id IN (SELECT value FROM json_each(?))")
+		args = append(args, string(categoryIDs))
 	}
 	if f.TxType != "" {
 		where = append(where, "t.tx_type = ?")
@@ -409,7 +433,6 @@ func (d *DB) ListTransactions(f TransactionFilter) ([]models.Transaction, int, e
 		whereClause += " AND " + spendingFilter("t")
 	}
 
-	// Count total
 	var total int
 	source := "ledger_transactions"
 	if f.SpendingOnly {
@@ -418,9 +441,33 @@ func (d *DB) ListTransactions(f TransactionFilter) ([]models.Transaction, int, e
 	} else if f.StatementOnly || f.StatementImportID != "" {
 		source = "transactions"
 	}
-	countQuery := fmt.Sprintf("SELECT COUNT(*) FROM %s t WHERE %s", source, whereClause)
-	if err := d.conn.QueryRow(countQuery, args...).Scan(&total); err != nil {
-		return nil, 0, err
+	const splitJoin = "LEFT JOIN splitwise_entries s ON (s.transaction_id=t.id OR (t.account_id='' AND s.id=t.id)) AND s.status='CONFIRMED'"
+	queryRows := d.conn.Query
+	if totals == nil {
+		countQuery := fmt.Sprintf("SELECT COUNT(*) FROM %s t WHERE %s", source, whereClause)
+		if err := d.conn.QueryRow(countQuery, args...).Scan(&total); err != nil {
+			return nil, 0, err
+		}
+	} else {
+		// Read the totals and page from the same snapshot during an import or edit.
+		snapshot, err := d.conn.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return nil, 0, err
+		}
+		defer snapshot.Rollback()
+		queryRows = snapshot.Query
+		// Keep the same cashflow rules as the page summary. The count includes
+		// every matching record even when its amount is omitted from cashflow.
+		eligible := fmt.Sprintf(`t.is_excluded = 0 AND COALESCE(s.kind, '') != 'PAYMENT'
+			AND (s.kind = 'EXPENSE' OR (t.is_transfer = 0 AND %s))`, excludeTransferCategoryFilter("t"))
+		summaryQuery := fmt.Sprintf(`
+			SELECT COUNT(*),
+				COALESCE(SUM(CASE WHEN t.tx_type = 'DEBIT' AND %s THEN COALESCE(s.share_cents / 100.0, t.amount) END), 0),
+				COALESCE(SUM(CASE WHEN t.tx_type = 'CREDIT' AND %s THEN t.amount END), 0)
+			FROM %s t %s WHERE %s`, eligible, eligible, source, splitJoin, whereClause)
+		if err := snapshot.QueryRow(summaryQuery, args...).Scan(&total, &totals.Debits, &totals.Credits); err != nil {
+			return nil, 0, err
+		}
 	}
 
 	limit := f.Limit
@@ -447,14 +494,14 @@ func (d *DB) ListTransactions(f TransactionFilter) ([]models.Transaction, int, e
 		FROM %s t
 		LEFT JOIN accounts a ON t.account_id = a.id
 		LEFT JOIN categories c ON t.category_id = c.id
-		LEFT JOIN splitwise_entries s ON (s.transaction_id=t.id OR (t.account_id='' AND s.id=t.id)) AND s.status='CONFIRMED'
+		%s
 		WHERE %s
 		ORDER BY t.tx_date DESC, t.created_at DESC, t.id DESC
 		LIMIT ? OFFSET ?
-	`, source, whereClause)
+	`, source, splitJoin, whereClause)
 
 	queryArgs := append(args, limit, offset)
-	rows, err := d.conn.Query(query, queryArgs...)
+	rows, err := queryRows(query, queryArgs...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -557,7 +604,7 @@ func (d *DB) ListTransactions(f TransactionFilter) ([]models.Transaction, int, e
 		list = append(list, t)
 	}
 
-	return list, total, nil
+	return list, total, rows.Err()
 }
 
 func (d *DB) GetTransaction(id string) (*models.Transaction, error) {

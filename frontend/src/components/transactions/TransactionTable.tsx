@@ -47,6 +47,7 @@ import {
   ArrowUpRight,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   ChevronsLeft,
   ChevronsRight,
   Search,
@@ -79,6 +80,13 @@ import {
 } from '@/components/ui/table'
 import { Input } from '@/components/ui/input'
 import { Button, buttonVariants } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Alert, AlertTitle, AlertDescription } from '@/components/ui/alert'
 import { StatementPDFPreview } from '@/components/import/StatementPDFPreview'
 import { Badge } from '@/components/ui/badge'
@@ -98,7 +106,7 @@ import {
   DialogDescription,
   DialogFooter,
 } from '@/components/ui/dialog'
-import { Card } from '@/components/ui/card'
+import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { CopyButton } from '@/components/ui/copy-button'
 import { MerchantAvatar } from '@/components/ui/merchant-avatar'
 import { PrivacyAmount } from '@/components/ui/privacy-amount'
@@ -202,7 +210,14 @@ export const TransactionTable: React.FC = () => {
   const statementHistory = useQuery({ queryKey: ['statements'], queryFn: fetchStatements, enabled: !!statementImportID })
   const activeStatement = statementHistory.data?.find((statement) => statement.id === statementImportID)
   const accountId = searchParams.account || searchParams.account_id || 'ALL'
-  const categoryId = searchParams.category || searchParams.category_id || 'ALL'
+  const categoryFilter = searchParams.category || searchParams.category_id || 'ALL'
+  const reviewNeeded = categoryFilter === 'REVIEW_NEEDED'
+  const categoryIds = useMemo(
+    () => [...new Set(categoryFilter.split(',').filter((id) =>
+      id && id !== 'ALL' && id !== 'REVIEW_NEEDED'
+    ))],
+    [categoryFilter]
+  )
   const txType = (searchParams.type || searchParams.tx_type || 'ALL').toUpperCase()
   const timeWindow = (searchParams.timeWindow ||
     searchParams.preset ||
@@ -241,7 +256,7 @@ export const TransactionTable: React.FC = () => {
         pageSize: pageSize !== 50 ? pageSize : undefined,
         search: search || undefined,
         account: accountId !== 'ALL' ? accountId : undefined,
-        category: categoryId !== 'ALL' ? categoryId : undefined,
+        category: categoryFilter !== 'ALL' ? categoryFilter : undefined,
         type: txType !== 'ALL' ? txType : undefined,
         timeWindow: timeWindow !== 'overall' ? timeWindow : undefined,
         startDate: customStartDate || undefined,
@@ -279,7 +294,7 @@ export const TransactionTable: React.FC = () => {
       pageSize,
       search,
       accountId,
-      categoryId,
+      categoryFilter,
       txType,
       timeWindow,
       customStartDate,
@@ -450,7 +465,7 @@ export const TransactionTable: React.FC = () => {
       pageSize,
       search,
       accountId,
-      categoryId,
+      categoryFilter,
       txType,
       startDate,
       endDate,
@@ -463,13 +478,14 @@ export const TransactionTable: React.FC = () => {
     placeholderData: keepPreviousData,
     queryFn: ({ signal }) =>
       fetchTransactions({
+        include_totals: true,
         statement_import_id: statementImportID || undefined,
         page,
         page_size: pageSize,
         search: search || undefined,
         account_id: accountId !== 'ALL' ? accountId : undefined,
-        category_id: !['ALL', 'REVIEW_NEEDED'].includes(categoryId) ? categoryId : undefined,
-        review_needed: categoryId === 'REVIEW_NEEDED',
+        category_ids: categoryIds,
+        review_needed: reviewNeeded,
         tx_type: txType !== 'ALL' ? txType : undefined,
         start_date: startDate,
         end_date: endDate,
@@ -508,7 +524,7 @@ export const TransactionTable: React.FC = () => {
     statementImportID !== '' ||
     search !== '' ||
     accountId !== 'ALL' ||
-    categoryId !== 'ALL' ||
+    (categoryIds.length > 0 || reviewNeeded) ||
     txType !== 'ALL' ||
     timeWindow !== 'overall' ||
     customStartDate !== '' ||
@@ -546,6 +562,9 @@ export const TransactionTable: React.FC = () => {
       net: credits - debits,
     }
   }, [filteredItems])
+
+  const allTotals = !isPlaceholderData && !isError ? data?.totals : undefined
+  const allNet = allTotals ? allTotals.credits - allTotals.debits : 0
 
   // Client-side CSV Export of currently loaded/filtered ledger
   const handleExportCSV = () => {
@@ -825,11 +844,18 @@ export const TransactionTable: React.FC = () => {
     return accountsData?.find((a) => a.id === accountId)
   }, [accountId, accountsData])
 
-  const activeCategory = useMemo(() => {
-    if (categoryId === 'ALL') return null
-    if (categoryId === 'REVIEW_NEEDED') return { name: 'Needs category review' }
-    return categoriesData?.find((c) => c.id === categoryId)
-  }, [categoryId, categoriesData])
+  const activeCategories = reviewNeeded
+    ? [{ id: 'REVIEW_NEEDED', name: 'Needs category review' }]
+    : categoryIds.map((id) => ({
+        id,
+        name: categoriesData?.find((category) => category.id === id)?.name ?? id,
+      }))
+  const categoryLabel = activeCategories.length > 1
+    ? `${activeCategories.length} categories`
+    : activeCategories[0]?.name ?? 'All Categories'
+
+  const setCategories = (ids: string[]) =>
+    updateFilters({ category: [...ids].sort().join(',') || undefined, page: undefined })
 
   return (
     <div className="flex flex-col gap-4">
@@ -1097,30 +1123,44 @@ export const TransactionTable: React.FC = () => {
 
           {/* Category Filter */}
           <div>
-            <Select
-              value={categoryId}
-              onValueChange={(val) => {
-                updateFilters(
-                  { category: val && val !== 'ALL' ? val : undefined, page: undefined },
-                  true
-                )
-              }}
-            >
-              <SelectTrigger aria-label="All Categories">
-                <SelectValue placeholder="All Categories" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  <SelectItem value="ALL">All Categories</SelectItem>
-                  <SelectItem value="REVIEW_NEEDED">Needs category review</SelectItem>
-                  {categoriesData?.map((c) => (
-                    <SelectItem key={c.id} value={c.id}>
-                      {c.name}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger
+                render={<Button variant="outline" size="lg" className="w-full justify-between" />}
+                aria-label={`Filter by category: ${categoryLabel}`}
+              >
+                <span className="min-w-0 truncate">{categoryLabel}</span>
+                <ChevronDown data-icon="inline-end" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent className="min-w-48 max-w-[calc(100vw-2rem)]">
+                <DropdownMenuCheckboxItem
+                  checked={activeCategories.length === 0}
+                  onCheckedChange={() => setCategories([])}
+                >
+                  All Categories
+                </DropdownMenuCheckboxItem>
+                <DropdownMenuCheckboxItem
+                  checked={reviewNeeded}
+                  onCheckedChange={(checked) => setCategories(checked ? ['REVIEW_NEEDED'] : [])}
+                >
+                  Needs category review
+                </DropdownMenuCheckboxItem>
+                <DropdownMenuSeparator />
+                {categoriesData?.map((category) => (
+                  <DropdownMenuCheckboxItem
+                    key={category.id}
+                    checked={categoryIds.includes(category.id)}
+                    closeOnClick={false}
+                    onCheckedChange={(checked) =>
+                      setCategories(checked
+                        ? [...categoryIds, category.id]
+                        : categoryIds.filter((id) => id !== category.id))
+                    }
+                  >
+                    <span className="truncate">{category.name}</span>
+                  </DropdownMenuCheckboxItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
 
           {/* Type Filter */}
@@ -1269,19 +1309,19 @@ export const TransactionTable: React.FC = () => {
                 </Button>
               </Badge>
             )}
-            {activeCategory && (
-              <Badge variant="secondary" className="gap-1 px-1.5 py-0.5">
+            {activeCategories.map((activeCategory) => (
+              <Badge key={activeCategory.id} variant="secondary" className="gap-1 px-1.5 py-0.5">
                 Category: {activeCategory.name}
                 <Button
                   variant="ghost"
                   size="icon-xs"
-                  aria-label="Remove filter"
-                  onClick={() => updateFilters({ category: undefined, page: undefined }, true)}
+                  aria-label={`Remove category filter: ${activeCategory.name}`}
+                  onClick={() => setCategories(categoryIds.filter((id) => id !== activeCategory.id))}
                 >
                   <X data-icon="inline-start" />
                 </Button>
               </Badge>
-            )}
+            ))}
             {txType !== 'ALL' && (
               <Badge variant="secondary" className="gap-1 px-1.5 py-0.5">
                 Type: {txType === 'DEBIT' ? 'Debits' : 'Credits'}
@@ -1403,6 +1443,42 @@ export const TransactionTable: React.FC = () => {
           </div>
         </Card>
       </div>
+
+      <Card size="sm">
+        <CardHeader>
+          <h2 className="text-sm font-medium">All Records Totals</h2>
+          <p className="text-xs text-muted-foreground">Across all pages with the current filters</p>
+        </CardHeader>
+        <CardContent>
+          <dl
+            aria-busy={isLoading || isPlaceholderData}
+            className="grid grid-cols-2 gap-3 sm:grid-cols-4"
+          >
+            <div>
+              <dt className="text-xs text-muted-foreground">Matching records</dt>
+              <dd className="font-semibold tabular-nums">{allTotals ? totalCount.toLocaleString('en-IN') : '—'}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-muted-foreground">Debits (Spend)</dt>
+              <dd className="font-semibold tabular-nums text-destructive">
+                {allTotals ? <PrivacyAmount amount={allTotals.debits} prefix="- " /> : '—'}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs text-muted-foreground">Credits (Inflow)</dt>
+              <dd className="font-semibold tabular-nums text-success">
+                {allTotals ? <PrivacyAmount amount={allTotals.credits} prefix="+ " /> : '—'}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs text-muted-foreground">Net cashflow</dt>
+              <dd className={cn('font-semibold tabular-nums', allNet >= 0 ? 'text-success' : 'text-destructive')}>
+                {allTotals ? <PrivacyAmount amount={Math.abs(allNet)} prefix={allNet >= 0 ? '+ ' : '- '} /> : '—'}
+              </dd>
+            </div>
+          </dl>
+        </CardContent>
+      </Card>
 
       {/* Transaction Table Card */}
       <Card className="overflow-hidden">

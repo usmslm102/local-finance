@@ -97,6 +97,7 @@ func (h *Handler) ListTransactions(c *gin.Context) {
 		StatementImportID: c.Query("statement_import_id"),
 		AccountID:         c.Query("account_id"),
 		CategoryID:        c.Query("category_id"),
+		CategoryIDs:       c.QueryArray("category_ids"),
 		ReviewNeeded:      c.Query("review_needed") == "true",
 		SpendingOnly:      c.Query("spending_only") == "true",
 		TxType:            c.Query("tx_type"),
@@ -110,7 +111,17 @@ func (h *Handler) ListTransactions(c *gin.Context) {
 		Offset:            (page - 1) * pageSize,
 	}
 
-	transactions, total, err := h.db.ListTransactions(filter)
+	var transactions []models.Transaction
+	var total int
+	var totals *db.TransactionTotals
+	var err error
+	if c.Query("include_totals") == "true" {
+		var summary db.TransactionTotals
+		transactions, total, summary, err = h.db.ListTransactionsWithTotals(filter)
+		totals = &summary
+	} else {
+		transactions, total, err = h.db.ListTransactions(filter)
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -119,13 +130,17 @@ func (h *Handler) ListTransactions(c *gin.Context) {
 		transactions = []models.Transaction{}
 	}
 
-	c.JSON(http.StatusOK, gin.H{
+	response := gin.H{
 		"items":       transactions,
 		"total":       total,
 		"page":        page,
 		"page_size":   pageSize,
 		"total_pages": (total + pageSize - 1) / pageSize,
-	})
+	}
+	if totals != nil {
+		response["totals"] = totals
+	}
+	c.JSON(http.StatusOK, response)
 }
 
 func (h *Handler) GetTransaction(c *gin.Context) {

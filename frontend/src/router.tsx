@@ -469,7 +469,9 @@ const transactionsRoute = createRoute({
         : undefined
     const searchStr = (search.search as string) || (search.q as string) || undefined
     const accountStr = (search.account as string) || (search.account_id as string) || undefined
-    const categoryStr = (search.category as string) || (search.category_id as string) || undefined
+    const categoryStr = [search.category, search.category_id].find(
+      (value): value is string => typeof value === 'string' && value !== ''
+    )
     const typeStr = (search.type as string) || (search.tx_type as string) || undefined
     const timeWindowStr =
       (search.timeWindow as TimeWindowPreset) || (search.preset as TimeWindowPreset) || undefined

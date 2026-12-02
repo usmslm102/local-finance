@@ -192,12 +192,14 @@ export async function fetchCreditCardBills(accountId?: string, latest = false): 
 }
 
 export interface TransactionParams {
+  include_totals?: boolean
   spending_only?: boolean
   statement_import_id?: string
   min_amount?: string
   max_amount?: string
   account_id?: string
   category_id?: string
+  category_ids?: string[]
   tx_type?: string
   search?: string
   start_date?: string
@@ -209,12 +211,14 @@ export interface TransactionParams {
 
 export async function fetchTransactions(params: TransactionParams = {}, signal?: AbortSignal): Promise<TransactionListResponse> {
   const query = new URLSearchParams()
+  if (params.include_totals) query.append('include_totals', 'true')
   if (params.spending_only) query.append('spending_only', 'true')
   if (params.min_amount) query.append('min_amount', params.min_amount)
   if (params.statement_import_id) query.append('statement_import_id', params.statement_import_id)
   if (params.max_amount) query.append('max_amount', params.max_amount)
   if (params.account_id) query.append('account_id', params.account_id)
   if (params.category_id) query.append('category_id', params.category_id)
+  for (const id of params.category_ids ?? []) query.append('category_ids', id)
   if (params.review_needed) query.append('review_needed', 'true')
   if (params.tx_type) query.append('tx_type', params.tx_type)
   if (params.search) query.append('search', params.search)
